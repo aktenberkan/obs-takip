@@ -281,11 +281,13 @@ def main() -> int:
                             {key for key, _ in parse_qsl(parts.query, keep_blank_values=True)}
                         )
 
-                        # The user's screenshot shows the "Beni Hatırla" checkbox
-                        # unchecked, so submit only the two populated credential fields.
+                        # Match the three field names observed in Chrome DevTools.
+                        # credentialId is sent empty unless a remembered credential
+                        # is explicitly selected in the browser.
                         payload = {
                             "username": username,
                             "password": password,
+                            "credentialId": "",
                         }
                         headers = {
                             "Origin": "https://giris.sabis.sakarya.edu.tr",
@@ -307,6 +309,8 @@ def main() -> int:
                             timeout=TIMEOUT,
                             allow_redirects=True,
                         )
+                        report["form_field_names_sent"] = list(payload.keys())
+                        report["credential_id_was_empty"] = True
 
                         # The current SABIS identity page is a JavaScript shell.
                         # If that shell appears after the credential POST, load its
@@ -362,7 +366,9 @@ def main() -> int:
                         report["keycloak_post_result"] = keycloak_result
 
                         oidc_result = None
-                        if keycloak_result["page_type"] == "oidc_form_post_response":
+                        if keycloak_result["page_type"] == "identity_provider_js_shell":
+                            report["result"] = "keycloak_login_spa_shell_after_post"
+                        elif keycloak_result["page_type"] == "oidc_form_post_response":
                             oidc_form = extract_oidc_form(login_response)
                             if oidc_form is None:
                                 report["result"] = "oidc_form_parse_failed"
