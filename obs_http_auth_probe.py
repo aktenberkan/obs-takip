@@ -167,32 +167,9 @@ def classify_page(response: requests.Response) -> dict:
         "course_card_count": cards,
         "cloudflare_indicators": challenge_hits,
         "credential_error_markers": credential_error_hits,
-        "generic_login_error_markers": [
-            marker
-            for marker in (
-                "alert",
-                "error",
-                "invalid",
-                "hata",
-                "geçersiz",
-                "zorunlu",
-                "required",
-            )
-            if marker in lowered
-        ][:10],
+        "explicit_credential_error_message_found": bool(credential_error_hits),
         "login_action_still_present": login_action_present,
         "messages_per_field_present": "messagesperfield" in lowered,
-        "field_validation_indicators": {
-            field: (
-                bool(re.search(
-                    r"""["']?""" + re.escape(field) + r"""["']?\\s*[:=]\\s*["'][^"']{1,180}["']""",
-                    body,
-                    flags=re.I,
-                ))
-                and "required" in lowered
-            )
-            for field in ("username", "password", "credentialId")
-        },
         "login_form_markers": {
             marker: marker in lowered
             for marker in (
