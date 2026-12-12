@@ -182,6 +182,17 @@ def classify_page(response: requests.Response) -> dict:
         ][:10],
         "login_action_still_present": login_action_present,
         "messages_per_field_present": "messagesperfield" in lowered,
+        "field_validation_indicators": {
+            field: (
+                bool(re.search(
+                    r"""["']?""" + re.escape(field) + r"""["']?\\s*[:=]\\s*["'][^"']{1,180}["']""",
+                    body,
+                    flags=re.I,
+                ))
+                and "required" in lowered
+            )
+            for field in ("username", "password", "credentialId")
+        },
         "login_form_markers": {
             marker: marker in lowered
             for marker in (
@@ -461,10 +472,26 @@ def main() -> int:
                         else:
                             report["result"] = "keycloak_post_did_not_return_oidc_form"
 
-                        # Record only cookie NAMES, never cookie values or
-                        # raw Set-Cookie headers.
-                        report["session_cookie_names"] = sorted({
-                            cookie.name for cookie in session.cookies
+                        # Do not log cookie names: correlation/nonce cookie
+                        # names can themselves contain per-session identifiers.
+                        report["session_cookie_count"] = len(session.cookies)
+                        report["session_cookie_categories"] = sorted({
+                            "aspnet_correlation"
+                            if cookie.name.startswith(".AspNetCore.Correlation.")
+                            else "aspnet_oidc_nonce"
+                            if cookie.name.startswith(".AspNetCore.OpenIdConnect.Nonce.")
+                            else cookie.name
+                            for cookie in session.cookies
+                            if not cookie.name.startswith(".AspNetCore.Correlation.")
+                            and not cookie.name.startswith(".AspNetCore.OpenIdConnect.Nonce.")
+                        } | {
+                            "aspnet_correlation"
+                            for cookie in session.cookies
+                            if cookie.name.startswith(".AspNetCore.Correlation.")
+                        } | {
+                            "aspnet_oidc_nonce"
+                            for cookie in session.cookies
+                            if cookie.name.startswith(".AspNetCore.OpenIdConnect.Nonce.")
                         })
                         report["credentials_logged"] = False
                         report["oidc_hidden_values_logged"] = False
