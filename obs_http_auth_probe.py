@@ -308,6 +308,36 @@ def main() -> int:
                             allow_redirects=True,
                         )
 
+                        # The current SABIS identity page is a JavaScript shell.
+                        # If that shell appears after the credential POST, load its
+                        # public same-origin module once and inspect the rendered
+                        # page state markers. Do not replay the credential request.
+                        # If it remains a JS shell, stop safely rather than guessing
+                        # application-specific client behaviour or retrying passwords.
+                        if (
+                            classify_page(login_response)["page_type"]
+                            == "identity_provider_js_shell"
+                        ):
+                            bundle_match = re.search(
+                                r"""<script[^>]+src=["']([^"']+\\.js)["']""",
+                                login_response.text or "",
+                                flags=re.I,
+                            )
+                            if bundle_match:
+                                bundle_url = urljoin(
+                                    login_response.url, bundle_match.group(1)
+                                )
+                                bundle_host = (urlsplit(bundle_url).hostname or "").lower()
+                                if bundle_host == "giris.sabis.sakarya.edu.tr":
+                                    session.get(
+                                        bundle_url,
+                                        headers={
+                                            "User-Agent": headers["User-Agent"],
+                                            "Accept": "*/*",
+                                        },
+                                        timeout=TIMEOUT,
+                                    )
+
                         # Keycloak may answer with an OIDC Form_Post Response.
                         # A browser auto-submits its hidden form to OBS /signin-oidc;
                         # Requests must explicitly perform that second POST.
