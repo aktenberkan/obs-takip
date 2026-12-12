@@ -490,6 +490,78 @@ def write_page_diagnostics(driver, page_name: str) -> None:
     print("OBS SAYFA TEŞHİSİ: {}".format(json.dumps(diagnostic, ensure_ascii=False)))
 
 
+def wait_for_obs_ready(driver, timeout_seconds: int = 150) -> str:
+    """Wait for OBS grades or the real login form, allowing Cloudflare's own
+    automatic browser check to finish before looking for credential fields.
+
+    This deliberately does not click or manipulate Cloudflare challenge controls.
+    """
+    last_status_log = 0.0
+    challenge_markers = (
+        "quick security check",
+        "verify you are human",
+        "checking your browser",
+        "just a moment",
+        "güvenlik kontrolü",
+        "doğrulanıyor",
+        "insan olduğunuzu doğrulayın",
+    )
+
+    def ready(current_driver):
+        nonlocal last_status_log
+
+        if visible_elements(current_driver, COURSE_CARD_SELECTOR):
+            return "courses"
+
+        if find_password_input(current_driver):
+            return "login"
+
+        try:
+            body_text = current_driver.find_element(By.TAG_NAME, "body").text.lower()
+        except Exception:
+            body_text = ""
+
+        now = time.monotonic()
+        if now - last_status_log >= 15:
+            if any(marker in body_text for marker in challenge_markers):
+                print(
+                    "Cloudflare güvenlik kontrolü henüz tamamlanmadı; "
+                    "tarayıcının otomatik doğrulamasını bekliyorum."
+                )
+            else:
+                print(
+                    "OBS yönlendirmesi/formu bekleniyor. Mevcut sayfa: {} | {}"
+                    .format(
+                        current_driver.current_url.split("?", 1)[0],
+                        current_driver.title[:100],
+                    )
+                )
+            last_status_log = now
+
+        return False
+
+    try:
+        result = WebDriverWait(
+            driver,
+            timeout_seconds,
+            poll_frequency=3,
+        ).until(ready)
+        print(
+            "OBS giriş aşaması hazır: {}".format(
+                "ders listesi" if result == "courses" else "kullanıcı giriş formu"
+            )
+        )
+        return result
+    except TimeoutException as exc:
+        write_page_diagnostics(driver, "OBS/Cloudflare doğrulama zaman aşımı")
+        raise RuntimeError(
+            "OBS giriş ekranı {} saniye içinde hazır olmadı. "
+            "Cloudflare kontrolü otomatik tamamlanmamış veya sayfa "
+            "beklenmeyen bir ara ekranda kalmış olabilir."
+            .format(timeout_seconds)
+        ) from exc
+
+
 def open_page_and_wait(
     driver,
     url: str,
@@ -543,16 +615,19 @@ def main() -> None:
         driver.set_page_load_timeout(40)
 
         print("Doğrudan OBS not sayfası açılıyor...")
-        open_page_and_wait(
-            driver,
-            OBS_URL,
-            login_or_courses_ready,
-            "OBS not sayfası",
-        )
+        try:
+            driver.get(OBS_URL)
+        except TimeoutException:
+            # A slow interstitial or third-party resource must not prevent us
+            # from checking whether the browser reached the login form.
+            print("OBS ilk sayfa yüklemesi zaman aşımına uğradı; mevcut durum kontrol ediliyor.")
+
+        entry_state = wait_for_obs_ready(driver, timeout_seconds=150)
 
         # OBS redirects to the current SABİS identity provider when the session
-        # is not authenticated. Do not visit the obsolete SABİS landing page.
-        if find_password_input(driver):
+        # is not authenticated. Wait for Cloudflare's own check before entering
+        # credentials; never click or try to solve the challenge automatically.
+        if entry_state == "login":
             print("Merkezi SABİS giriş ekranı algılandı; oturum açılıyor...")
             username_input, password_input, login_form = find_login_fields(driver)
 
