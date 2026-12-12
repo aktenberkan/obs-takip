@@ -6,7 +6,7 @@ The report contains only status, sanitized redirect URLs, page classification,
 and structural indicators.
 """
 
-import html
+import html as html_lib
 import json
 import re
 import sys
@@ -113,7 +113,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "content_type": content_type,
         "response_bytes": len(response.content),
         "page_title": (
-            html.unescape(re.search(
+            html_lib.unescape(re.search(
                 r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S
             ).group(1)).strip()[:160]
             if re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
