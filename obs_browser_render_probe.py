@@ -183,7 +183,7 @@ def main() -> int:
                         )
                         page = context.new_page()
                         page_response = page.goto(
-                            response.url,
+                            OBS_URL,
                             wait_until="domcontentloaded",
                             timeout=45000,
                         )
@@ -225,6 +225,12 @@ def main() -> int:
     except Exception as exc:
         report["result"] = "browser_render_probe_error"
         report["error_type"] = type(exc).__name__
+        # Keep a short exception description, but redact possible URLs,
+        # query parameters, cookies, and other session-specific data.
+        message = str(exc).splitlines()[0][:300]
+        message = re.sub(r"https?://\\S+", "[URL REDACTED]", message)
+        message = re.sub(r"(?i)(code|state|session_state|tab_id|client_data)=[^&\\s]+", r"\\1=[REDACTED]", message)
+        report["error_message_sanitized"] = message
 
     REPORT_PATH.write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n",
