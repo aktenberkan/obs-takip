@@ -415,6 +415,81 @@ def send_messages_in_chunks(messages: List[str]) -> None:
         telegram_gonder(current.rstrip())
 
 
+def write_page_diagnostics(driver, page_name: str) -> None:
+    """Write safe page diagnostics without recording form values or credentials."""
+    diagnostic = {
+        "page": page_name,
+        "url": driver.current_url.split("?", 1)[0].split("#", 1)[0],
+        "title": driver.title,
+    }
+
+    try:
+        diagnostic.update(
+            driver.execute_script(
+                """
+                const visible = (element) => {
+                    const rect = element.getBoundingClientRect();
+                    const style = window.getComputedStyle(element);
+                    return rect.width > 0 && rect.height > 0 &&
+                           style.display !== "none" && style.visibility !== "hidden";
+                };
+                const safePath = (value) => {
+                    try {
+                        const url = new URL(value, window.location.href);
+                        return url.origin + url.pathname;
+                    } catch (_) {
+                        return "";
+                    }
+                };
+                return {
+                    readyState: document.readyState,
+                    bodyText: (document.body ? document.body.innerText : "").slice(0, 1200),
+                    inputs: Array.from(document.querySelectorAll("input")).slice(0, 30).map((e) => ({
+                        type: e.type || "",
+                        id: e.id || "",
+                        name: e.name || "",
+                        placeholder: e.getAttribute("placeholder") || "",
+                        ariaLabel: e.getAttribute("aria-label") || "",
+                        autocomplete: e.getAttribute("autocomplete") || "",
+                        visible: visible(e)
+                    })),
+                    controls: Array.from(document.querySelectorAll(
+                        "button, [role='button'], [onclick], .btn, input[type='submit']"
+                    )).slice(0, 30).map((e) => ({
+                        tag: e.tagName.toLowerCase(),
+                        id: e.id || "",
+                        type: e.getAttribute("type") || "",
+                        role: e.getAttribute("role") || "",
+                        text: (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().slice(0, 100),
+                        className: (typeof e.className === "string" ? e.className : "").slice(0, 120),
+                        hasOnclick: e.hasAttribute("onclick"),
+                        visible: visible(e)
+                    })),
+                    iframes: Array.from(document.querySelectorAll("iframe")).slice(0, 15).map((e) => ({
+                        title: e.title || "",
+                        src: safePath(e.getAttribute("src") || ""),
+                        visible: visible(e)
+                    }))
+                };
+                """
+            )
+        )
+    except Exception as exc:
+        diagnostic["inspection_error"] = "{}: {}".format(type(exc).__name__, str(exc)[:300])
+
+    # This diagnostic is collected before the bot types credentials.
+    with open("obs-debug.txt", "w", encoding="utf-8") as debug_file:
+        json.dump(diagnostic, debug_file, ensure_ascii=False, indent=2)
+
+    try:
+        driver.save_screenshot("obs-debug.png")
+        print("OBS sayfa teşhis ekran görüntüsü kaydedildi.")
+    except Exception as exc:
+        print("OBS ekran görüntüsü alınamadı: {}".format(type(exc).__name__))
+
+    print("OBS SAYFA TEŞHİSİ: {}".format(json.dumps(diagnostic, ensure_ascii=False)))
+
+
 def open_page_and_wait(
     driver,
     url: str,
@@ -447,6 +522,7 @@ def open_page_and_wait(
             print("{} yeniden deneniyor.".format(page_name))
             time.sleep(3)
 
+    write_page_diagnostics(driver, page_name)
     raise RuntimeError(
         "{} {} denemeden sonra yüklenemedi.".format(page_name, attempts)
     ) from last_error
