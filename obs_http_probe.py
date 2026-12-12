@@ -57,6 +57,7 @@ class SafeStructureParser(HTMLParser):
         self.inputs = []
         self.forms = []
         self.scripts = []
+        self.modulepreloads = []
         self.iframes = []
 
     def handle_starttag(self, tag, attrs):
@@ -82,6 +83,16 @@ class SafeStructureParser(HTMLParser):
         elif tag == "script" and values.get("src") and len(self.scripts) < 15:
             self.scripts.append(sanitized_url(urljoin(self.base_url, values["src"])))
 
+        elif (
+            tag == "link"
+            and "modulepreload" in (values.get("rel") or "").lower().split()
+            and values.get("href")
+            and len(self.modulepreloads) < 15
+        ):
+            self.modulepreloads.append(
+                sanitized_url(urljoin(self.base_url, values["href"]))
+            )
+
         elif tag == "iframe" and len(self.iframes) < 10:
             src = values.get("src", "")
             self.iframes.append(
@@ -99,7 +110,7 @@ def analyze_identity_scripts(
     """Inspect public login-page bundles for form and endpoint structure only."""
     analyses = []
 
-    for url in script_urls[:3]:
+    for url in script_urls[:6]:
         try:
             script_response = session.get(url, timeout=TIMEOUT)
             source = script_response.text or ""
@@ -298,7 +309,10 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "html_input_structure": structure.inputs,
         "html_forms": structure.forms,
         "script_sources": structure.scripts,
-        "identity_script_analysis": analyze_identity_scripts(session, structure.scripts),
+        "modulepreload_sources": structure.modulepreloads,
+        "identity_script_analysis": analyze_identity_scripts(
+            session, structure.scripts + structure.modulepreloads
+        ),
         "iframe_structure": structure.iframes,
         "page_markers": page_markers,
         "antiforgery_token_field_present": antiforgery_present,
