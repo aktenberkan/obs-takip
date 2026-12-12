@@ -153,11 +153,11 @@ def analyze_identity_scripts(
             )
 
             fetch_contexts = []
-            for match in re.finditer(r"fetch\\s*\\(", source, flags=re.I):
+            for match in re.finditer(r"fetch\s*\(", source, flags=re.I):
                 start = max(0, match.start() - 180)
                 end = min(len(source), match.start() + 420)
                 fetch_contexts.append(
-                    re.sub(r"\\s+", " ", source[start:end])[:600]
+                    re.sub(r"\s+", " ", source[start:end])[:600]
                 )
                 if len(fetch_contexts) >= 5:
                     break
@@ -271,7 +271,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
 
     body_match = re.search(r"<body[^>]*>(.*?)</body>", html, flags=re.I | re.S)
     body_html = body_match.group(1) if body_match else html
-    body_html = re.sub(r"<(script|style)\\b[^>]*>.*?</\\1>", " ", body_html, flags=re.I | re.S)
+    body_html = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body_html, flags=re.I | re.S)
     visible_text = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(body_html))).strip()
 
     return {
