@@ -123,7 +123,15 @@ def find_login_fields(driver):
 
     forms = password_input.find_elements(By.XPATH, "./ancestor::form[1]")
     form = forms[0] if forms else None
-    scope = form if form is not None else driver
+    if form is not None:
+        scope = form
+    else:
+        # Handle custom layouts where inputs and a DIV submit control are not
+        # wrapped in a native form element.
+        containers = password_input.find_elements(
+            By.XPATH, "./ancestor::div[.//input[@type='password']][1]"
+        )
+        scope = containers[0] if containers else driver
 
     username_input = None
     for selector in USERNAME_SELECTORS:
@@ -152,37 +160,45 @@ def find_login_fields(driver):
     return username_input, password_input, form
 
 
-def submit_login_form(driver, form) -> None:
+def submit_login_form(driver, login_container) -> None:
     """Submit the credential form, including layouts using a custom DIV button."""
-    if form is not None:
-        # Some SABİS versions render the submit control as a DIV with an onclick
-        # handler instead of a native <button>. Search only inside the credential
-        # form and avoid unrelated external/identity-provider links.
-        for element in form.find_elements(By.CSS_SELECTOR, LOGIN_CLICKABLE_SELECTOR):
-            if not element.is_displayed() or not element.is_enabled():
-                continue
+    if login_container is None:
+        raise RuntimeError("Giriş formunun kapsayıcısı bulunamadı.")
 
-            tag_name = (element.tag_name or "").lower()
-            href = (element.get_attribute("href") or "").lower()
-            label = " ".join(
-                [
-                    element.text or "",
-                    element.get_attribute("aria-label") or "",
-                    element.get_attribute("title") or "",
-                    element.get_attribute("value") or "",
-                ]
-            ).strip().lower()
+    # Some SABİS versions render the submit control as a DIV with an onclick
+    # handler instead of a native <button>. Search only inside the credential
+    # form/container and avoid unrelated external identity-provider links.
+    for element in login_container.find_elements(
+        By.CSS_SELECTOR, LOGIN_CLICKABLE_SELECTOR
+    ):
+        if not element.is_displayed() or not element.is_enabled():
+            continue
 
-            if "edevlet" in href or "e-devlet" in label:
-                continue
+        href = (element.get_attribute("href") or "").lower()
+        label = " ".join(
+            [
+                element.text or "",
+                element.get_attribute("aria-label") or "",
+                element.get_attribute("title") or "",
+                element.get_attribute("value") or "",
+            ]
+        ).strip().lower()
 
-            if any(word in label for word in ("giriş", "oturum aç", "login", "sign in")):
-                print("Giriş formu üzerindeki gönderme kontrolü kullanılıyor.")
+        if "edevlet" in href or "e-devlet" in label:
+            continue
+
+        if any(word in label for word in ("giriş", "oturum aç", "login", "sign in")):
+            print("Giriş formu üzerindeki gönderme kontrolü kullanılıyor.")
+            try:
                 element.click()
                 return
+            except Exception:
+                # Fall through to native form submission when the visible custom
+                # control is obstructed or its Selenium click handler is flaky.
+                print("Özel giriş kontrolüne tıklanamadı; form gönderimi deneniyor.")
 
-        # requestSubmit fires the normal submit event and runs native validation.
-        # This is also a fallback for a custom control with no readable label.
+    # requestSubmit fires the normal submit event and runs native validation.
+    if (login_container.tag_name or "").lower() == "form":
         driver.execute_script(
             """
             const form = arguments[0];
@@ -192,12 +208,12 @@ def submit_login_form(driver, form) -> None:
                 form.submit();
             }
             """,
-            form,
+            login_container,
         )
         return
 
     raise RuntimeError(
-        "Giriş formu bulunamadı; kimlik doğrulama formu beklenen yapıda değil."
+        "Kullanıcı bilgileri bulundu ancak form gönderme kontrolü belirlenemedi."
     )
 
 
