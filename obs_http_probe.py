@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Read-only connectivity probe for Sakarya OBS.
+
+No credentials, cookies, browser tokens, or form values are sent or saved.
+The report contains only status, sanitized redirect URLs, page classification,
+and structural indicators.
+"""
+
+import json
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import requests
+
+OBS_URL = "https://obs.sabis.sakarya.edu.tr/Ders"
+REPORT_PATH = Path("obs-http-probe.json")
+TIMEOUT = (10, 25)
+
+CHALLENGE_MARKERS = (
+    "quick security check",
+    "verify you are human",
+    "checking your browser",
+    "just a moment",
+    "cf-turnstile",
+    "cf-chl-widget",
+    "cf-chl-",
+)
+LOGIN_MARKERS = (
+    "sign in to sabis",
+    "sabis adresinde oturum açın",
+    "kullanıcı adı",
+    "username",
+)
+
+
+def sanitized_url(value: str) -> str:
+    """Remove query strings and fragments; keep only scheme, host, and path."""
+    parts = urlsplit(value)
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+
+
+def count_matches(pattern: str, text: str) -> int:
+    return len(re.findall(pattern, text, flags=re.IGNORECASE | re.DOTALL))
+
+
+def inspect_response(response: requests.Response, session: requests.Session) -> dict:
+    html = response.text or ""
+    lowered = html.lower()
+    final_parts = urlsplit(response.url)
+    content_type = response.headers.get("Content-Type", "")
+
+    challenge_hits = [
+        marker for marker in CHALLENGE_MARKERS if marker in lowered
+    ]
+    cf_mitigated = response.headers.get("cf-mitigated", "")
+    if cf_mitigated.lower() == "challenge" and "cf-mitigated" not in challenge_hits:
+        challenge_hits.append("cf-mitigated: challenge")
+
+    course_cards = count_matches(
+        r"<div\\b[^>]*class=[\"'][^\"']*\\bcard-custom\\b[^\"']*\\bcard-stretch\\b",
+        html,
+    )
+    password_fields = count_matches(r"<input\\b[^>]*type=[\"']password[\"']", html)
+    username_like_fields = count_matches(
+        r"<input\\b[^>]*(?:autocomplete=[\"']username|name=[\"'][^\\"']*(?:user|login)|id=[\"'][^\\"']*(?:user|login))",
+        html,
+    )
+    antiforgery_present = (
+        "__RequestVerificationToken".lower() in lowered
+        or "requestverificationtoken" in lowered
+    )
+
+    if challenge_hits:
+        page_type = "cloudflare_challenge"
+    elif course_cards > 0 and antiforgery_present:
+        page_type = "obs_grade_html"
+    elif password_fields > 0 or (
+        final_parts.hostname or ""
+    ).lower() == "giris.sabis.sakarya.edu.tr":
+        page_type = "sabis_login_or_identity_provider"
+    elif "text/html" in content_type.lower():
+        page_type = "other_html"
+    else:
+        page_type = "non_html_or_unknown"
+
+    redirects = []
+    for item in list(response.history) + [response]:
+        redirects.append(
+            {
+                "status": item.status_code,
+                "url": sanitized_url(item.url),
+            }
+        )
+
+    interesting_headers = {}
+    for header in ("Server", "CF-Mitigated", "CF-Cache-Status", "CF-Ray"):
+        value = response.headers.get(header)
+        if value:
+            interesting_headers[header.lower()] = value
+
+    return {
+        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+        "requested_url": sanitized_url(OBS_URL),
+        "final_url": sanitized_url(response.url),
+        "status_code": response.status_code,
+        "content_type": content_type,
+        "response_bytes": len(response.content),
+        "page_title": (
+            (re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S) or [None, ""])[1]
+            .strip()[:160]
+        ),
+        "page_type": page_type,
+        "redirect_chain": redirects,
+        "cloudflare_indicators": challenge_hits,
+        "course_card_count": course_cards,
+        "password_field_count": password_fields,
+        "username_like_field_count": username_like_fields,
+        "antiforgery_token_field_present": antiforgery_present,
+        "session_cookie_count": len(session.cookies),
+        "response_headers": interesting_headers,
+        "credentials_sent": False,
+        "cookies_sent": False,
+        "raw_html_saved": False,
+    }
+
+
+def main() -> int:
+    report = {
+        "probe": "obs-http-connectivity",
+        "purpose": "Read-only, unauthenticated HTTP connectivity check",
+    }
+
+    try:
+        with requests.Session() as session:
+            session.headers.update(
+                {
+                    "Accept": "text/html,application/xhtml+xml",
+                    "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8",
+                }
+            )
+            response = session.get(
+                OBS_URL,
+                timeout=TIMEOUT,
+                allow_redirects=True,
+            )
+            report.update(inspect_response(response, session))
+    except requests.RequestException as exc:
+        report.update(
+            {
+                "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+                "requested_url": sanitized_url(OBS_URL),
+                "page_type": "connection_error",
+                "error_type": type(exc).__name__,
+                "credentials_sent": False,
+                "cookies_sent": False,
+                "raw_html_saved": False,
+            }
+        )
+
+    REPORT_PATH.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\\n",
+        encoding="utf-8",
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+    # The probe itself succeeded when it produced a diagnostic report. The
+    # page classification is an observation, not a workflow pass/fail signal.
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
