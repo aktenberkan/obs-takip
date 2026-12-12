@@ -79,3 +79,14 @@ jobs:
             git commit -m "Not durumu güncellendi"
             git push
           fi
+
+      - name: OBS giriş teşhisini yükle
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: obs-login-diagnostics
+          path: |
+            obs-debug.txt
+            obs-debug.png
+          if-no-files-found: ignore
+          retention-days: 3
