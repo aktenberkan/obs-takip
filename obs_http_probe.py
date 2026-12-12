@@ -92,6 +92,90 @@ class SafeStructureParser(HTMLParser):
             )
 
 
+def analyze_identity_scripts(
+    session: requests.Session,
+    script_urls: list,
+) -> list:
+    """Inspect public login-page bundles for form and endpoint structure only."""
+    analyses = []
+
+    for url in script_urls[:3]:
+        try:
+            script_response = session.get(url, timeout=TIMEOUT)
+            source = script_response.text or ""
+            lowered = source.lower()
+
+            markers = [
+                marker
+                for marker in (
+                    "type=password",
+                    'type:"password"',
+                    'type:"text"',
+                    "autocomplete",
+                    "username",
+                    "password",
+                    "login-actions/authenticate",
+                    "urlsearchparams",
+                    "formdata",
+                    "fetch(",
+                    "axios",
+                    "application/x-www-form-urlencoded",
+                )
+                if marker in lowered
+            ]
+
+            route_values = re.findall(
+                r"""["'`]((?:https?://|/)[^"'`\\s<>]{1,180})["'`]""",
+                source,
+            )
+            auth_routes = []
+            for value in route_values:
+                lower_value = value.lower()
+                if any(
+                    marker in lower_value
+                    for marker in ("login", "auth", "token", "session", "credential")
+                ):
+                    candidate = sanitized_url(urljoin(url, value))
+                    if candidate not in auth_routes:
+                        auth_routes.append(candidate)
+                if len(auth_routes) >= 12:
+                    break
+
+            field_names = sorted(
+                {
+                    value.lower()
+                    for value in re.findall(
+                        r"""["'](username|password|user|email|login|credential)["']""",
+                        source,
+                        flags=re.I,
+                    )
+                }
+            )
+
+            analyses.append(
+                {
+                    "url": sanitized_url(url),
+                    "status_code": script_response.status_code,
+                    "content_type": script_response.headers.get("Content-Type", ""),
+                    "response_bytes": len(script_response.content),
+                    "markers": markers,
+                    "login_related_route_candidates": auth_routes,
+                    "field_name_literals": field_names,
+                    "source_saved": False,
+                }
+            )
+        except requests.RequestException as exc:
+            analyses.append(
+                {
+                    "url": sanitized_url(url),
+                    "error_type": type(exc).__name__,
+                    "source_saved": False,
+                }
+            )
+
+    return analyses
+
+
 def inspect_response(response: requests.Response, session: requests.Session) -> dict:
     html = response.text or ""
     lowered = html.lower()
@@ -197,6 +281,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "html_input_structure": structure.inputs,
         "html_forms": structure.forms,
         "script_sources": structure.scripts,
+        "identity_script_analysis": analyze_identity_scripts(session, structure.scripts),
         "iframe_structure": structure.iframes,
         "page_markers": page_markers,
         "antiforgery_token_field_present": antiforgery_present,
