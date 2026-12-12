@@ -152,6 +152,16 @@ def analyze_identity_scripts(
                 }
             )
 
+            fetch_contexts = []
+            for match in re.finditer(r"fetch\\s*\\(", source, flags=re.I):
+                start = max(0, match.start() - 180)
+                end = min(len(source), match.start() + 420)
+                fetch_contexts.append(
+                    re.sub(r"\\s+", " ", source[start:end])[:600]
+                )
+                if len(fetch_contexts) >= 5:
+                    break
+
             analyses.append(
                 {
                     "url": sanitized_url(url),
@@ -161,6 +171,7 @@ def analyze_identity_scripts(
                     "markers": markers,
                     "login_related_route_candidates": auth_routes,
                     "field_name_literals": field_names,
+                    "fetch_call_contexts": fetch_contexts,
                     "source_saved": False,
                 }
             )
@@ -258,6 +269,11 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         if value:
             interesting_headers[header.lower()] = value
 
+    body_match = re.search(r"<body[^>]*>(.*?)</body>", html, flags=re.I | re.S)
+    body_html = body_match.group(1) if body_match else html
+    body_html = re.sub(r"<(script|style)\\b[^>]*>.*?</\\1>", " ", body_html, flags=re.I | re.S)
+    visible_text = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(body_html))).strip()
+
     return {
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
         "requested_url": sanitized_url(OBS_URL),
@@ -272,6 +288,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
             if re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
             else ""
         ),
+        "visible_text_preview": visible_text[:700],
         "page_type": page_type,
         "redirect_chain": redirects,
         "cloudflare_indicators": challenge_hits,
