@@ -195,7 +195,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
 
     structure = SafeStructureParser(response.url)
     structure.feed(html)
-    plain_text = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(html))).lower()
+    plain_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(html))).lower()
     page_markers = {
         marker: marker in lowered or marker in plain_text
         for marker in (
@@ -272,7 +272,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
     body_match = re.search(r"<body[^>]*>(.*?)</body>", html, flags=re.I | re.S)
     body_html = body_match.group(1) if body_match else html
     body_html = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", " ", body_html, flags=re.I | re.S)
-    visible_text = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(body_html))).strip()
+    visible_text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(body_html))).strip()
 
     return {
         "checked_at_utc": datetime.now(timezone.utc).isoformat(),
