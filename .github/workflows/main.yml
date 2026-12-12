@@ -2,7 +2,8 @@ name: OBS Not Kontrol Botu
 
 on:
   schedule:
-    - cron: '*/15 * * * *'
+    # Offset away from the top of the hour to reduce GitHub scheduler congestion.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
 
 # The public code repository only needs read access.
@@ -13,6 +14,7 @@ permissions:
 jobs:
   check_grades:
     runs-on: ubuntu-24.04
+    timeout-minutes: 8
 
     steps:
       - name: Depoyu Çek (Checkout)
