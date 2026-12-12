@@ -13,6 +13,7 @@ import os
 import re
 import sys
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
@@ -49,6 +50,42 @@ def redirect_summary(response: requests.Response) -> list:
         {"status": item.status_code, "url": safe_url(item.url)}
         for item in list(response.history) + [response]
     ]
+
+
+class OIDCFormParser(HTMLParser):
+    """Read the OIDC auto-submit form into memory; never print field values."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self.current_form = None
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "form":
+            self.current_form = {
+                "method": (values.get("method") or "get").lower(),
+                "action": values.get("action", ""),
+                "fields": {},
+                "field_names": [],
+            }
+        elif tag == "input" and self.current_form is not None:
+            name = values.get("name")
+            input_type = (values.get("type") or "text").lower()
+            if name and input_type == "hidden":
+                self.current_form["fields"][name] = values.get("value", "")
+                self.current_form["field_names"].append(name)
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self.current_form is not None:
+            self.forms.append(self.current_form)
+            self.current_form = None
+
+
+def extract_oidc_form(response: requests.Response):
+    parser = OIDCFormParser()
+    parser.feed(response.text or "")
+    return parser.forms[0] if parser.forms else None
 
 
 def classify_page(response: requests.Response) -> dict:
@@ -91,8 +128,21 @@ def classify_page(response: requests.Response) -> dict:
         LOGIN_ACTION_PATTERN.search(body)
     )
 
+    oidc_form_match = re.search(
+        r"""<title[^>]*>\\s*OIDC Form_Post Response\\s*</title>""",
+        body,
+        flags=re.I,
+    )
+    oidc_callback_match = re.search(
+        r"""<form\\b[^>]*action=["']https://obs\\.sabis\\.sakarya\\.edu\\.tr/signin-oidc["']""",
+        body,
+        flags=re.I,
+    )
+
     if challenge_hits:
         page_type = "cloudflare_challenge"
+    elif oidc_form_match and oidc_callback_match:
+        page_type = "oidc_form_post_response"
     elif cards > 0 and "__requestverificationtoken" in lowered:
         page_type = "obs_authenticated_html"
     elif credential_error_hits:
@@ -258,35 +308,114 @@ def main() -> int:
                             allow_redirects=True,
                         )
 
-                        # Record only response metadata and cookie NAMES, never
-                        # cookie values or the raw Set-Cookie header.
-                        cookie_names_set = sorted(
-                            {
-                                cookie.name
-                                for cookie in session.cookies
-                            }
-                        )
-                        response_cookie_names = []
-                        for response_item in list(login_response.history) + [login_response]:
-                            for cookie in response_item.cookies:
-                                if cookie.name not in response_cookie_names:
-                                    response_cookie_names.append(cookie.name)
+                        # Keycloak may answer with an OIDC Form_Post Response.
+                        # A browser auto-submits its hidden form to OBS /signin-oidc;
+                        # Requests must explicitly perform that second POST.
+                        keycloak_result = classify_page(login_response)
+                        report["keycloak_post_result"] = keycloak_result
 
-                        report["result"] = "login_post_completed"
-                        report["form_field_names_sent"] = list(payload.keys())
-                        report["post_response_headers"] = {
-                            key.lower(): login_response.headers.get(key)
-                            for key in (
-                                "Content-Type",
-                                "Location",
-                                "Set-Cookie",
-                                "Cache-Control",
-                            )
-                            if key.lower() != "set-cookie" and login_response.headers.get(key)
-                        }
-                        report["session_cookie_names"] = cookie_names_set
-                        report["response_cookie_names"] = sorted(response_cookie_names)
-                        report["post_result"] = classify_page(login_response)
+                        oidc_result = None
+                        if keycloak_result["page_type"] == "oidc_form_post_response":
+                            oidc_form = extract_oidc_form(login_response)
+                            if oidc_form is None:
+                                report["result"] = "oidc_form_parse_failed"
+                            else:
+                                callback_url = urljoin(
+                                    login_response.url, oidc_form["action"]
+                                )
+                                callback_parts = urlsplit(callback_url)
+                                field_names = sorted(oidc_form["fields"].keys())
+
+                                report["oidc_callback_path"] = safe_url(callback_url)
+                                report["oidc_callback_method"] = oidc_form["method"]
+                                report["oidc_hidden_field_names"] = field_names
+
+                                # Require the expected OBS callback and the core
+                                # OIDC fields before forwarding one-time values.
+                                required_fields = {"code", "state", "iss"}
+                                callback_allowed = (
+                                    (callback_parts.hostname or "").lower()
+                                    == "obs.sabis.sakarya.edu.tr"
+                                    and callback_parts.path == "/signin-oidc"
+                                    and oidc_form["method"] == "post"
+                                    and required_fields.issubset(
+                                        set(oidc_form["fields"])
+                                    )
+                                )
+
+                                if not callback_allowed:
+                                    report["result"] = "refused_unexpected_oidc_callback"
+                                else:
+                                    callback_headers = {
+                                        "Origin": "https://giris.sabis.sakarya.edu.tr",
+                                        "User-Agent": headers["User-Agent"],
+                                        "Sec-Fetch-Site": "cross-site",
+                                        "Sec-Fetch-Mode": "navigate",
+                                        "Sec-Fetch-Dest": "document",
+                                    }
+                                    callback_response = session.post(
+                                        callback_url,
+                                        data=oidc_form["fields"],
+                                        headers=callback_headers,
+                                        timeout=TIMEOUT,
+                                        allow_redirects=False,
+                                    )
+
+                                    callback_meta = {
+                                        "status_code": callback_response.status_code,
+                                        "final_url": safe_url(callback_response.url),
+                                        "redirect_location": (
+                                            safe_url(urljoin(
+                                                callback_response.url,
+                                                callback_response.headers["Location"]
+                                            ))
+                                            if callback_response.headers.get("Location")
+                                            else None
+                                        ),
+                                        "response_cookie_names": sorted({
+                                            cookie.name
+                                            for cookie in callback_response.cookies
+                                        }),
+                                    }
+
+                                    next_response = callback_response
+                                    if (
+                                        callback_response.is_redirect
+                                        and callback_response.headers.get("Location")
+                                    ):
+                                        next_url = urljoin(
+                                            callback_response.url,
+                                            callback_response.headers["Location"],
+                                        )
+                                        next_response = session.get(
+                                            next_url,
+                                            headers={
+                                                "User-Agent": headers["User-Agent"],
+                                                "Accept": "text/html,application/xhtml+xml",
+                                            },
+                                            timeout=TIMEOUT,
+                                            allow_redirects=True,
+                                        )
+
+                                    oidc_result = classify_page(next_response)
+                                    report["oidc_callback_result"] = callback_meta
+                                    report["obs_landing_result"] = oidc_result
+                                    report["result"] = (
+                                        "authenticated_obs_html"
+                                        if oidc_result["page_type"] == "obs_authenticated_html"
+                                        else "oidc_callback_completed_but_obs_not_confirmed"
+                                    )
+                        else:
+                            report["result"] = "keycloak_post_did_not_return_oidc_form"
+
+                        # Record only cookie NAMES, never cookie values or
+                        # raw Set-Cookie headers.
+                        report["session_cookie_names"] = sorted({
+                            cookie.name for cookie in session.cookies
+                        })
+                        report["credentials_logged"] = False
+                        report["oidc_hidden_values_logged"] = False
+                        report["cookies_logged"] = False
                         report["credential_post_attempted"] = True
         except requests.RequestException as exc:
             report["result"] = "connection_error"
