@@ -2,16 +2,8 @@ name: OBS Not Kontrol Botu
 
 on:
   schedule:
-    # Offset away from the top of the hour to reduce GitHub scheduler congestion.
-    - cron: '7,22,37,52 * * * *'
+    - cron: '*/15 * * * *'
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "grade_tracker.py"
-      - "requirements.txt"
-      - ".github/workflows/main.yml"
 
 # The public code repository only needs read access.
 # A separate fine-grained PAT is used to write to each user's PRIVATE state repo.
@@ -21,7 +13,6 @@ permissions:
 jobs:
   check_grades:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
 
     steps:
       - name: Depoyu Çek (Checkout)
@@ -30,7 +21,7 @@ jobs:
       - name: Python Kur
         uses: actions/setup-python@v7
         with:
-          python-version: '3.11'
+          python-version: '3.9'
 
       # Each user creates their own PRIVATE repository for son_durum.txt.
       - name: Özel not deposunu çek
@@ -57,29 +48,13 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Python dosyalarını doğrula
-        run: python -m py_compile grade_tracker.py steel_profile_setup.py steel_grade_tracker.py
-
       - name: Botu Çalıştır
-        shell: bash
         env:
           OKUL_NO: ${{ secrets.OKUL_NO }}
           OKUL_SIFRE: ${{ secrets.OKUL_SIFRE }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-          STEEL_API_KEY: ${{ secrets.STEEL_API_KEY }}
-          STEEL_PROFILE_ID: ${{ secrets.STEEL_PROFILE_ID }}
-        run: |
-          if [[ -n "${STEEL_API_KEY}" ]]; then
-            if [[ -z "${STEEL_PROFILE_ID}" ]]; then
-              echo "STEEL_API_KEY is configured but STEEL_PROFILE_ID is missing. Run the SABIS Cloud Browser Setup workflow first."
-              exit 1
-            fi
-            python steel_grade_tracker.py
-          else
-            echo "Steel is not configured yet; using the existing Selenium runner."
-            python grade_tracker.py
-          fi
+        run: python grade_tracker.py
 
       - name: Not geçmişini özel depoya kaydet
         if: success()
@@ -102,14 +77,3 @@ jobs:
             git commit -m "Not durumu güncellendi"
             git push
           fi
-
-      - name: OBS giriş teşhisini yükle
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: obs-login-diagnostics
-          path: |
-            obs-debug.txt
-            obs-debug.png
-          if-no-files-found: ignore
-          retention-days: 3

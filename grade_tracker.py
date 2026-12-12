@@ -7,39 +7,26 @@ from typing import Dict, List, Optional
 import requests
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
-from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 # GitHub Actions Secrets
-KULLANICI_ADI = os.getenv("OKUL_NO", "")
-SIFRE = os.getenv("OKUL_SIFRE", "")
-TG_TOKEN = os.getenv("TG_TOKEN", "")
-TG_CHAT_ID = os.getenv("TG_CHAT_ID", "")
+KULLANICI_ADI = os.environ["OKUL_NO"]
+SIFRE = os.environ["OKUL_SIFRE"]
+TG_TOKEN = os.environ["TG_TOKEN"]
+TG_CHAT_ID = os.environ["TG_CHAT_ID"]
 
-# OBS settings
-# Start from the actual OBS page. The OBS application redirects to the current
-# central SABİS identity provider when authentication is required.
-OBS_URL = "https://obs.sabis.sakarya.edu.tr/Ders"
+# SABİS settings
+LOGIN_URL = "https://sabis.sakarya.edu.tr/"
+NOT_URL = "https://obs.sabis.sakarya.edu.tr/Ders"
 
-# The identity-provider form has changed over time. Prefer semantic attributes,
-# then fall back to visible text/email inputs within the password field's form.
-USERNAME_SELECTORS = [
-    'input[autocomplete="username"]',
-    'input[name*="username" i]',
-    'input[id*="username" i]',
-    'input[name*="user" i]',
-    'input[id*="user" i]',
-    'input[placeholder*="kullanıcı" i]',
-    'input[aria-label*="kullanıcı" i]',
-    'input[placeholder*="öğrenci" i]',
-    'input[aria-label*="öğrenci" i]',
-]
-PASSWORD_SELECTOR = 'input[type="password"]'
-FALLBACK_USERNAME_SELECTOR = (
-    'input:not([type]), input[type="text"], input[type="email"], input[type="tel"]'
-)
-LOGIN_CLICKABLE_SELECTOR = 'button, input[type="submit"], [role="button"], [onclick], .btn'
+# Login element IDs
+ID_USER_1 = "UserName"
+ID_PASS_1 = "Password"
+ID_BTN_1 = "btnLogin"
+ID_USER_2 = "Username"
+ID_PASS_2 = "Password"
+XPATH_BTN_2 = '//*[@id="kt_login_form"]/div[4]/button'
 
 # SABİS /Ders page: each course is rendered as a separate card.
 COURSE_CARD_SELECTOR = "div.card.card-custom.card-stretch"
@@ -90,122 +77,21 @@ def telegram_gonder(mesaj: str) -> None:
         raise RuntimeError("Telegram mesajı gönderilemedi: {}".format(result))
 
 
-def visible_elements(scope, selector: str):
-    """Return visible, enabled elements matching a CSS selector."""
-    return [
-        element
-        for element in scope.find_elements(By.CSS_SELECTOR, selector)
-        if element.is_displayed() and element.is_enabled()
+def butona_tikla_idsiz(driver) -> None:
+    """Try alternative selectors for the second SABİS login button."""
+    selectors = [
+        (By.XPATH, XPATH_BTN_2),
+        (By.XPATH, "//button[@type='submit']"),
+        (By.XPATH, "//*[contains(text(), 'Giriş')]"),
     ]
-
-
-def find_password_input(driver):
-    """Find the visible password field on the current central login page."""
-    elements = visible_elements(driver, PASSWORD_SELECTOR)
-    return elements[0] if elements else None
-
-
-def login_or_courses_ready(driver) -> bool:
-    """The direct OBS URL may show grades or redirect to the central login form."""
-    return bool(find_password_input(driver)) or bool(
-        visible_elements(driver, COURSE_CARD_SELECTOR)
-    )
-
-
-def find_login_fields(driver):
-    """Locate username/password fields without depending on brittle element IDs."""
-    password_input = find_password_input(driver)
-    if password_input is None:
-        raise RuntimeError(
-            "OBS oturum açma ekranında görünür şifre alanı bulunamadı. "
-            "Mevcut URL: {}".format(driver.current_url.split("?")[0])
-        )
-
-    forms = password_input.find_elements(By.XPATH, "./ancestor::form[1]")
-    form = forms[0] if forms else None
-    # In non-standard layouts the username field may be a sibling outside the
-    # password field's nearest DIV, so search the whole page when no form exists.
-    scope = form if form is not None else driver
-
-    username_input = None
-    for selector in USERNAME_SELECTORS:
-        candidates = visible_elements(scope, selector)
-        candidates = [item for item in candidates if item != password_input]
-        if candidates:
-            username_input = candidates[0]
-            break
-
-    if username_input is None:
-        candidates = visible_elements(scope, FALLBACK_USERNAME_SELECTOR)
-        candidates = [
-            item for item in candidates
-            if item != password_input
-            and item.get_attribute("type") not in ("hidden", "password", "submit", "button")
-        ]
-        if candidates:
-            username_input = candidates[0]
-
-    if username_input is None:
-        raise RuntimeError(
-            "OBS oturum açma ekranı bulundu ancak kullanıcı adı alanı "
-            "otomatik belirlenemedi. Form alanlarının HTML yapısı değişmiş olabilir."
-        )
-
-    return username_input, password_input, form
-
-
-def submit_login_form(driver, form) -> None:
-    """Submit the credential form, including layouts using a custom DIV button."""
-    # Some SABİS versions render the submit control as a DIV with an onclick
-    # handler instead of a native <button>. Search the page for the visible
-    # credential action, but avoid the separate e-Devlet entry point.
-    for element in driver.find_elements(By.CSS_SELECTOR, LOGIN_CLICKABLE_SELECTOR):
-        if not element.is_displayed() or not element.is_enabled():
-            continue
-
-        href = (element.get_attribute("href") or "").lower()
-        label = " ".join(
-            [
-                element.text or "",
-                element.get_attribute("aria-label") or "",
-                element.get_attribute("title") or "",
-                element.get_attribute("value") or "",
-            ]
-        ).strip().lower()
-
-        if "edevlet" in href or "e-devlet" in label:
-            continue
-
-        if any(word in label for word in ("giriş", "oturum aç", "login", "sign in")):
-            print("Giriş formu üzerindeki gönderme kontrolü kullanılıyor.")
-            try:
-                element.click()
-                return
-            except Exception:
-                try:
-                    driver.execute_script("arguments[0].click();", element)
-                    return
-                except Exception:
-                    print("Özel giriş kontrolü tıklanamadı; form gönderimi deneniyor.")
-
-    # requestSubmit fires the normal submit event and runs native validation.
-    if form is not None:
-        driver.execute_script(
-            """
-            const form = arguments[0];
-            if (typeof form.requestSubmit === "function") {
-                form.requestSubmit();
-            } else {
-                form.submit();
-            }
-            """,
-            form,
-        )
-        return
-
-    raise RuntimeError(
-        "Kullanıcı bilgileri bulundu ancak form gönderme kontrolü belirlenemedi."
-    )
+    last_error = None
+    for by, selector in selectors:
+        try:
+            driver.find_element(by, selector).click()
+            return
+        except Exception as exc:
+            last_error = exc
+    raise RuntimeError("İkinci giriş ekranındaki butona tıklanamadı.") from last_error
 
 
 def find_grade_table_rows(driver) -> Dict[str, dict]:
@@ -415,195 +301,8 @@ def send_messages_in_chunks(messages: List[str]) -> None:
         telegram_gonder(current.rstrip())
 
 
-def write_page_diagnostics(driver, page_name: str) -> None:
-    """Write safe page diagnostics without recording form values or credentials."""
-    diagnostic = {
-        "page": page_name,
-        "url": driver.current_url.split("?", 1)[0].split("#", 1)[0],
-        "title": driver.title,
-    }
-
-    try:
-        diagnostic.update(
-            driver.execute_script(
-                """
-                const visible = (element) => {
-                    const rect = element.getBoundingClientRect();
-                    const style = window.getComputedStyle(element);
-                    return rect.width > 0 && rect.height > 0 &&
-                           style.display !== "none" && style.visibility !== "hidden";
-                };
-                const safePath = (value) => {
-                    try {
-                        const url = new URL(value, window.location.href);
-                        return url.origin + url.pathname;
-                    } catch (_) {
-                        return "";
-                    }
-                };
-                return {
-                    readyState: document.readyState,
-                    bodyText: (document.body ? document.body.innerText : "").slice(0, 1200),
-                    inputs: Array.from(document.querySelectorAll("input")).slice(0, 30).map((e) => ({
-                        type: e.type || "",
-                        id: e.id || "",
-                        name: e.name || "",
-                        placeholder: e.getAttribute("placeholder") || "",
-                        ariaLabel: e.getAttribute("aria-label") || "",
-                        autocomplete: e.getAttribute("autocomplete") || "",
-                        visible: visible(e)
-                    })),
-                    controls: Array.from(document.querySelectorAll(
-                        "button, [role='button'], [onclick], .btn, input[type='submit']"
-                    )).slice(0, 30).map((e) => ({
-                        tag: e.tagName.toLowerCase(),
-                        id: e.id || "",
-                        type: e.getAttribute("type") || "",
-                        role: e.getAttribute("role") || "",
-                        text: (e.innerText || e.value || e.getAttribute("aria-label") || "").trim().slice(0, 100),
-                        className: (typeof e.className === "string" ? e.className : "").slice(0, 120),
-                        hasOnclick: e.hasAttribute("onclick"),
-                        visible: visible(e)
-                    })),
-                    iframes: Array.from(document.querySelectorAll("iframe")).slice(0, 15).map((e) => ({
-                        title: e.title || "",
-                        src: safePath(e.getAttribute("src") || ""),
-                        visible: visible(e)
-                    }))
-                };
-                """
-            )
-        )
-    except Exception as exc:
-        diagnostic["inspection_error"] = "{}: {}".format(type(exc).__name__, str(exc)[:300])
-
-    # This diagnostic is collected before the bot types credentials.
-    with open("obs-debug.txt", "w", encoding="utf-8") as debug_file:
-        json.dump(diagnostic, debug_file, ensure_ascii=False, indent=2)
-
-    try:
-        driver.save_screenshot("obs-debug.png")
-        print("OBS sayfa teşhis ekran görüntüsü kaydedildi.")
-    except Exception as exc:
-        print("OBS ekran görüntüsü alınamadı: {}".format(type(exc).__name__))
-
-    print("OBS SAYFA TEŞHİSİ: {}".format(json.dumps(diagnostic, ensure_ascii=False)))
-
-
-def wait_for_obs_ready(driver, timeout_seconds: int = 150) -> str:
-    """Wait for OBS grades or the real login form, allowing Cloudflare's own
-    automatic browser check to finish before looking for credential fields.
-
-    This deliberately does not click or manipulate Cloudflare challenge controls.
-    """
-    last_status_log = 0.0
-    challenge_markers = (
-        "quick security check",
-        "verify you are human",
-        "checking your browser",
-        "just a moment",
-        "güvenlik kontrolü",
-        "doğrulanıyor",
-        "insan olduğunuzu doğrulayın",
-    )
-
-    def ready(current_driver):
-        nonlocal last_status_log
-
-        if visible_elements(current_driver, COURSE_CARD_SELECTOR):
-            return "courses"
-
-        if find_password_input(current_driver):
-            return "login"
-
-        try:
-            body_text = current_driver.find_element(By.TAG_NAME, "body").text.lower()
-        except Exception:
-            body_text = ""
-
-        now = time.monotonic()
-        if now - last_status_log >= 15:
-            if any(marker in body_text for marker in challenge_markers):
-                print(
-                    "Cloudflare güvenlik kontrolü henüz tamamlanmadı; "
-                    "tarayıcının otomatik doğrulamasını bekliyorum."
-                )
-            else:
-                print(
-                    "OBS yönlendirmesi/formu bekleniyor. Mevcut sayfa: {} | {}"
-                    .format(
-                        current_driver.current_url.split("?", 1)[0],
-                        current_driver.title[:100],
-                    )
-                )
-            last_status_log = now
-
-        return False
-
-    try:
-        result = WebDriverWait(
-            driver,
-            timeout_seconds,
-            poll_frequency=3,
-        ).until(ready)
-        print(
-            "OBS giriş aşaması hazır: {}".format(
-                "ders listesi" if result == "courses" else "kullanıcı giriş formu"
-            )
-        )
-        return result
-    except TimeoutException as exc:
-        write_page_diagnostics(driver, "OBS/Cloudflare doğrulama zaman aşımı")
-        raise RuntimeError(
-            "OBS giriş ekranı {} saniye içinde hazır olmadı. "
-            "Cloudflare kontrolü otomatik tamamlanmamış veya sayfa "
-            "beklenmeyen bir ara ekranda kalmış olabilir."
-            .format(timeout_seconds)
-        ) from exc
-
-
-def open_page_and_wait(
-    driver,
-    url: str,
-    ready_condition,
-    page_name: str,
-    attempts: int = 2,
-) -> None:
-    """Navigate without waiting for every asset; retry if the expected page is not ready."""
-    last_error: Optional[Exception] = None
-
-    for attempt in range(1, attempts + 1):
-        try:
-            print("{} yükleniyor (deneme {}/{}).".format(page_name, attempt, attempts))
-            driver.get(url)
-        except TimeoutException as exc:
-            # With eager loading, a slow third-party asset should not block the
-            # workflow. Continue only if the expected page element becomes ready.
-            last_error = exc
-            print("{} için sayfa yükleme zaman aşımı; içerik kontrol ediliyor.".format(page_name))
-
-        try:
-            WebDriverWait(driver, 25).until(ready_condition)
-            print("{} hazır.".format(page_name))
-            return
-        except TimeoutException as exc:
-            last_error = exc
-            print("{} beklenen sürede hazır olmadı.".format(page_name))
-
-        if attempt < attempts:
-            print("{} yeniden deneniyor.".format(page_name))
-            time.sleep(3)
-
-    write_page_diagnostics(driver, page_name)
-    raise RuntimeError(
-        "{} {} denemeden sonra yüklenemedi.".format(page_name, attempts)
-    ) from last_error
-
-
 def main() -> None:
     chrome_options = Options()
-    # Do not wait for every image/script/third-party resource before interacting.
-    chrome_options.page_load_strategy = "eager"
     chrome_options.add_argument("--headless")
     chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
@@ -612,43 +311,27 @@ def main() -> None:
     driver = webdriver.Chrome(options=chrome_options)
 
     try:
-        driver.set_page_load_timeout(40)
+        print("SABİS'e giriş yapılıyor...")
+        driver.get(LOGIN_URL)
+        time.sleep(3)
+        driver.find_element(By.ID, ID_USER_1).send_keys(KULLANICI_ADI)
+        driver.find_element(By.ID, ID_PASS_1).send_keys(SIFRE)
+        driver.find_element(By.ID, ID_BTN_1).click()
+        time.sleep(5)
 
-        print("Doğrudan OBS not sayfası açılıyor...")
-        try:
-            driver.get(OBS_URL)
-        except TimeoutException:
-            # A slow interstitial or third-party resource must not prevent us
-            # from checking whether the browser reached the login form.
-            print("OBS ilk sayfa yüklemesi zaman aşımına uğradı; mevcut durum kontrol ediliyor.")
+        print("Not sayfası açılıyor...")
+        driver.get(NOT_URL)
+        time.sleep(3)
 
-        entry_state = wait_for_obs_ready(driver, timeout_seconds=150)
+        if driver.find_elements(By.ID, ID_USER_2):
+            print("İkinci giriş ekranı tamamlanıyor...")
+            driver.find_element(By.ID, ID_USER_2).send_keys(KULLANICI_ADI)
+            driver.find_element(By.ID, ID_PASS_2).send_keys(SIFRE)
+            butona_tikla_idsiz(driver)
+            time.sleep(5)
 
-        # OBS redirects to the current SABİS identity provider when the session
-        # is not authenticated. Wait for Cloudflare's own check before entering
-        # credentials; never click or try to solve the challenge automatically.
-        if entry_state == "login":
-            print("Merkezi SABİS giriş ekranı algılandı; oturum açılıyor...")
-            username_input, password_input, login_form = find_login_fields(driver)
-
-            username_input.clear()
-            username_input.send_keys(KULLANICI_ADI)
-            password_input.clear()
-            password_input.send_keys(SIFRE)
-            submit_login_form(driver, login_form)
-
-            print("OBS oturumu bekleniyor...")
-            WebDriverWait(driver, 60).until(
-                lambda current_driver: bool(
-                    current_driver.find_elements(
-                        By.CSS_SELECTOR, COURSE_CARD_SELECTOR
-                    )
-                )
-            )
-            print("OBS oturumu açıldı; ders listesi hazır.")
-
-        # Wait for OBS to finish rendering its course cards before parsing.
-        WebDriverWait(driver, 30).until(
+        # Wait for SABİS to finish rendering its course cards before parsing.
+        WebDriverWait(driver, 20).until(
             lambda current_driver: current_driver.find_elements(
                 By.CSS_SELECTOR, COURSE_CARD_SELECTOR
             )
