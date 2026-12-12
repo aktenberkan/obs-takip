@@ -132,6 +132,16 @@ def classify_page(response: requests.Response) -> dict:
         ][:10],
         "login_action_still_present": login_action_present,
         "messages_per_field_present": "messagesperfield" in lowered,
+        "login_form_markers": {
+            marker: marker in lowered
+            for marker in (
+                'id="kc-form-login"',
+                'name="username"',
+                'name="password"',
+                "invaliduser",
+                "messagesperfield",
+            )
+        },
         "password_input_count": len(
             re.findall(r"""<input\b[^>]*type=["']password["']""", body, flags=re.I)
         ),
