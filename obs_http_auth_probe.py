@@ -318,8 +318,9 @@ def main() -> int:
                             classify_page(login_response)["page_type"]
                             == "identity_provider_js_shell"
                         ):
+                            report["js_shell_after_credential_post"] = True
                             bundle_match = re.search(
-                                r"""<script[^>]+src=["']([^"']+\\.js)["']""",
+                                r"""<script[^>]+src=["']([^"']+\.js)["']""",
                                 login_response.text or "",
                                 flags=re.I,
                             )
@@ -329,7 +330,7 @@ def main() -> int:
                                 )
                                 bundle_host = (urlsplit(bundle_url).hostname or "").lower()
                                 if bundle_host == "giris.sabis.sakarya.edu.tr":
-                                    session.get(
+                                    bundle_response = session.get(
                                         bundle_url,
                                         headers={
                                             "User-Agent": headers["User-Agent"],
@@ -337,6 +338,22 @@ def main() -> int:
                                         },
                                         timeout=TIMEOUT,
                                     )
+                                    report["post_login_bundle"] = {
+                                        "status_code": bundle_response.status_code,
+                                        "response_bytes": len(bundle_response.content),
+                                        "contains_form_login_marker": (
+                                            "kc-form-login" in bundle_response.text.lower()
+                                        ),
+                                        "contains_auth_form_endpoint": (
+                                            "login-actions/authenticate"
+                                            in bundle_response.text.lower()
+                                        ),
+                                    }
+                            # A client-rendered login shell is not the OIDC
+                            # auto-submit response. Do not assume auth succeeded.
+                            report["result"] = "keycloak_login_spa_shell_after_post"
+                            report["keycloak_post_result"] = classify_page(login_response)
+                            report["credential_post_attempted"] = True
 
                         # Keycloak may answer with an OIDC Form_Post Response.
                         # A browser auto-submits its hidden form to OBS /signin-oidc;
