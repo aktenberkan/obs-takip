@@ -13,7 +13,7 @@ import sys
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -123,17 +123,34 @@ class SafeStructureParser(HTMLParser):
             source = self._inline_script.pop("source")
             lowered = source.lower()
             login_action_values = re.findall(
-                r"""(?:loginAction|login_action|action)\s*["']?\s*[:=]\s*["'`]([^"'`]{1,1000})["'`]""",
+                r"""(?:loginAction|login_action)\s*["']?\s*[:=]\s*["'`]([^"'`]{1,2000})["'`]""",
                 source,
                 flags=re.I,
             )
             login_action_paths = []
+            login_action_query_keys = []
             for value in login_action_values:
-                candidate = sanitized_url(urljoin(self.base_url, value))
+                resolved = urljoin(self.base_url, value.replace("\\/", "/"))
+                parts = urlsplit(resolved)
+                candidate = sanitized_url(resolved)
                 if candidate not in login_action_paths:
                     login_action_paths.append(candidate)
+                for key, _ in parse_qsl(parts.query, keep_blank_values=True):
+                    if key not in login_action_query_keys:
+                        login_action_query_keys.append(key)
                 if len(login_action_paths) >= 5:
                     break
+
+            bootstrap_keys = sorted(
+                {
+                    value
+                    for value in re.findall(
+                        r"""["'](pageId|loginAction|login_action|realm|url|user|username|password|rememberMe|messagesPerField)["']\s*:""",
+                        source,
+                        flags=re.I,
+                    )
+                }
+            )
 
             input_name_literals = sorted(
                 {
@@ -184,6 +201,8 @@ class SafeStructureParser(HTMLParser):
                     ],
                     "login_related_route_candidates": route_candidates,
                     "login_action_paths": login_action_paths,
+                    "login_action_query_parameter_names": login_action_query_keys,
+                    "bootstrap_data_keys": bootstrap_keys,
                     "input_name_literals": input_name_literals,
                     "dynamic_import_paths": dynamic_imports,
                     "source_saved": False,
