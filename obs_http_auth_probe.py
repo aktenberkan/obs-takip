@@ -240,8 +240,34 @@ def main() -> int:
                             allow_redirects=True,
                         )
 
+                        # Record only response metadata and cookie NAMES, never
+                        # cookie values or the raw Set-Cookie header.
+                        cookie_names_set = sorted(
+                            {
+                                cookie.name
+                                for cookie in session.cookies
+                            }
+                        )
+                        response_cookie_names = []
+                        for response_item in list(login_response.history) + [login_response]:
+                            for cookie in response_item.cookies:
+                                if cookie.name not in response_cookie_names:
+                                    response_cookie_names.append(cookie.name)
+
                         report["result"] = "login_post_completed"
                         report["form_field_names_sent"] = list(payload.keys())
+                        report["post_response_headers"] = {
+                            key.lower(): login_response.headers.get(key)
+                            for key in (
+                                "Content-Type",
+                                "Location",
+                                "Set-Cookie",
+                                "Cache-Control",
+                            )
+                            if key.lower() != "set-cookie" and login_response.headers.get(key)
+                        }
+                        report["session_cookie_names"] = cookie_names_set
+                        report["response_cookie_names"] = sorted(response_cookie_names)
                         report["post_result"] = classify_page(login_response)
         except requests.RequestException as exc:
             report["result"] = "connection_error"
