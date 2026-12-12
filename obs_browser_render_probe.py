@@ -40,7 +40,7 @@ def transfer_cookies(session: requests.Session, context) -> int:
     browser_cookies = []
     for cookie in session.cookies:
         domain = (cookie.domain or "").lstrip(".").lower()
-        if not any(domain == host or domain.endswith("." + host) for host in ALLOWED_HOSTS):
+        if domain not in ALLOWED_HOSTS and domain != "sabis.sakarya.edu.tr":
             continue
 
         item = {
@@ -48,7 +48,7 @@ def transfer_cookies(session: requests.Session, context) -> int:
             "value": cookie.value,
             "path": cookie.path or "/",
             "secure": bool(cookie.secure),
-            "httpOnly": bool(cookie._rest.get("HttpOnly")),
+            "httpOnly": "HttpOnly" in cookie._rest,
         }
         if cookie.domain_specified:
             item["domain"] = cookie.domain
