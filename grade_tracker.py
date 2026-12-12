@@ -12,10 +12,10 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
 # GitHub Actions Secrets
-KULLANICI_ADI = os.environ["OKUL_NO"]
-SIFRE = os.environ["OKUL_SIFRE"]
-TG_TOKEN = os.environ["TG_TOKEN"]
-TG_CHAT_ID = os.environ["TG_CHAT_ID"]
+KULLANICI_ADI = os.getenv("OKUL_NO", "")
+SIFRE = os.getenv("OKUL_SIFRE", "")
+TG_TOKEN = os.getenv("TG_TOKEN", "")
+TG_CHAT_ID = os.getenv("TG_CHAT_ID", "")
 
 # OBS settings
 # Start from the actual OBS page. The OBS application redirects to the current
