@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 import requests
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -301,8 +302,47 @@ def send_messages_in_chunks(messages: List[str]) -> None:
         telegram_gonder(current.rstrip())
 
 
+def open_page_and_wait(
+    driver,
+    url: str,
+    ready_condition,
+    page_name: str,
+    attempts: int = 2,
+) -> None:
+    """Navigate without waiting for every asset; retry if the expected page is not ready."""
+    last_error: Optional[Exception] = None
+
+    for attempt in range(1, attempts + 1):
+        try:
+            print("{} yükleniyor (deneme {}/{}).".format(page_name, attempt, attempts))
+            driver.get(url)
+        except TimeoutException as exc:
+            # With eager loading, a slow third-party asset should not block the
+            # workflow. Continue only if the expected page element becomes ready.
+            last_error = exc
+            print("{} için sayfa yükleme zaman aşımı; içerik kontrol ediliyor.".format(page_name))
+
+        try:
+            WebDriverWait(driver, 25).until(ready_condition)
+            print("{} hazır.".format(page_name))
+            return
+        except TimeoutException as exc:
+            last_error = exc
+            print("{} beklenen sürede hazır olmadı.".format(page_name))
+
+        if attempt < attempts:
+            print("{} yeniden deneniyor.".format(page_name))
+            time.sleep(3)
+
+    raise RuntimeError(
+        "{} {} denemeden sonra yüklenemedi.".format(page_name, attempts)
+    ) from last_error
+
+
 def main() -> None:
     chrome_options = Options()
+    # Do not wait for every image/script/third-party resource before interacting.
+    chrome_options.page_load_strategy = "eager"
     chrome_options.add_argument("--headless")
     chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
@@ -311,17 +351,30 @@ def main() -> None:
     driver = webdriver.Chrome(options=chrome_options)
 
     try:
+        driver.set_page_load_timeout(40)
+
         print("SABİS'e giriş yapılıyor...")
-        driver.get(LOGIN_URL)
-        time.sleep(3)
+        open_page_and_wait(
+            driver,
+            LOGIN_URL,
+            lambda current_driver: current_driver.find_elements(By.ID, ID_USER_1),
+            "SABİS giriş sayfası",
+        )
         driver.find_element(By.ID, ID_USER_1).send_keys(KULLANICI_ADI)
         driver.find_element(By.ID, ID_PASS_1).send_keys(SIFRE)
         driver.find_element(By.ID, ID_BTN_1).click()
         time.sleep(5)
 
         print("Not sayfası açılıyor...")
-        driver.get(NOT_URL)
-        time.sleep(3)
+        open_page_and_wait(
+            driver,
+            NOT_URL,
+            lambda current_driver: (
+                current_driver.find_elements(By.ID, ID_USER_2)
+                or current_driver.find_elements(By.CSS_SELECTOR, COURSE_CARD_SELECTOR)
+            ),
+            "SABİS not sayfası",
+        )
 
         if driver.find_elements(By.ID, ID_USER_2):
             print("İkinci giriş ekranı tamamlanıyor...")
