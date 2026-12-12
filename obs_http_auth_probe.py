@@ -113,9 +113,9 @@ def classify_page(response: requests.Response) -> dict:
         "login_action_still_present": login_action_present,
         "messages_per_field_present": "messagesperfield" in lowered,
         "password_input_count": len(
-            re.findall(r"""<input\\b[^>]*type=["']password["']""", body, flags=re.I)
+            re.findall(r"""<input\b[^>]*type=["']password["']""", body, flags=re.I)
         ),
-        "form_count": len(re.findall(r"<form\\b", body, flags=re.I)),
+        "form_count": len(re.findall(r"<form\b", body, flags=re.I)),
         "antiforgery_token_field_present": (
             "__requestverificationtoken" in lowered
         ),
