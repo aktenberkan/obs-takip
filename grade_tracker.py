@@ -123,15 +123,9 @@ def find_login_fields(driver):
 
     forms = password_input.find_elements(By.XPATH, "./ancestor::form[1]")
     form = forms[0] if forms else None
-    if form is not None:
-        scope = form
-    else:
-        # Handle custom layouts where inputs and a DIV submit control are not
-        # wrapped in a native form element.
-        containers = password_input.find_elements(
-            By.XPATH, "./ancestor::div[.//input[@type='password']][1]"
-        )
-        scope = containers[0] if containers else driver
+    # In non-standard layouts the username field may be a sibling outside the
+    # password field's nearest DIV, so search the whole page when no form exists.
+    scope = form if form is not None else driver
 
     username_input = None
     for selector in USERNAME_SELECTORS:
@@ -157,20 +151,15 @@ def find_login_fields(driver):
             "otomatik belirlenemedi. Form alanlarının HTML yapısı değişmiş olabilir."
         )
 
-    return username_input, password_input, scope
+    return username_input, password_input, form
 
 
-def submit_login_form(driver, login_container) -> None:
+def submit_login_form(driver, form) -> None:
     """Submit the credential form, including layouts using a custom DIV button."""
-    if login_container is None:
-        raise RuntimeError("Giriş formunun kapsayıcısı bulunamadı.")
-
     # Some SABİS versions render the submit control as a DIV with an onclick
-    # handler instead of a native <button>. Search only inside the credential
-    # form/container and avoid unrelated external identity-provider links.
-    for element in login_container.find_elements(
-        By.CSS_SELECTOR, LOGIN_CLICKABLE_SELECTOR
-    ):
+    # handler instead of a native <button>. Search the page for the visible
+    # credential action, but avoid the separate e-Devlet entry point.
+    for element in driver.find_elements(By.CSS_SELECTOR, LOGIN_CLICKABLE_SELECTOR):
         if not element.is_displayed() or not element.is_enabled():
             continue
 
@@ -193,12 +182,14 @@ def submit_login_form(driver, login_container) -> None:
                 element.click()
                 return
             except Exception:
-                # Fall through to native form submission when the visible custom
-                # control is obstructed or its Selenium click handler is flaky.
-                print("Özel giriş kontrolüne tıklanamadı; form gönderimi deneniyor.")
+                try:
+                    driver.execute_script("arguments[0].click();", element)
+                    return
+                except Exception:
+                    print("Özel giriş kontrolü tıklanamadı; form gönderimi deneniyor.")
 
     # requestSubmit fires the normal submit event and runs native validation.
-    if (login_container.tag_name or "").lower() == "form":
+    if form is not None:
         driver.execute_script(
             """
             const form = arguments[0];
@@ -208,7 +199,7 @@ def submit_login_form(driver, login_container) -> None:
                 form.submit();
             }
             """,
-            login_container,
+            form,
         )
         return
 
