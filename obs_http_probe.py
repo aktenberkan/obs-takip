@@ -6,6 +6,7 @@ The report contains only status, sanitized redirect URLs, page classification,
 and structural indicators.
 """
 
+import html
 import json
 import re
 import sys
@@ -60,12 +61,15 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         challenge_hits.append("cf-mitigated: challenge")
 
     course_cards = count_matches(
-        r"<div\\b[^>]*class=[\"'][^\"']*\\bcard-custom\\b[^\"']*\\bcard-stretch\\b",
+        r"""<div\b[^>]*class=["'][^"']*\bcard-custom\b[^"']*\bcard-stretch\b""",
         html,
     )
-    password_fields = count_matches(r"<input\\b[^>]*type=[\"']password[\"']", html)
+    password_fields = count_matches(
+        r"""<input\b[^>]*type=["']password["']""",
+        html,
+    )
     username_like_fields = count_matches(
-        r"<input\\b[^>]*(?:autocomplete=[\"']username|name=[\"'][^\\"']*(?:user|login)|id=[\"'][^\\"']*(?:user|login))",
+        r"""<input\b[^>]*(?:autocomplete=["']username|name=["'][^"']*(?:user|login)|id=["'][^"']*(?:user|login))""",
         html,
     )
     antiforgery_present = (
@@ -109,8 +113,11 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "content_type": content_type,
         "response_bytes": len(response.content),
         "page_title": (
-            (re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S) or [None, ""])[1]
-            .strip()[:160]
+            html.unescape(re.search(
+                r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S
+            ).group(1)).strip()[:160]
+            if re.search(r"<title[^>]*>(.*?)</title>", html, flags=re.I | re.S)
+            else ""
         ),
         "page_type": page_type,
         "redirect_chain": redirects,
@@ -161,7 +168,7 @@ def main() -> int:
         )
 
     REPORT_PATH.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2) + "\\n",
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     print(json.dumps(report, ensure_ascii=False, indent=2))
