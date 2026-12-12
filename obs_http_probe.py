@@ -125,7 +125,7 @@ def analyze_identity_scripts(
             ]
 
             route_values = re.findall(
-                r"""["'`]((?:https?://|/)[^"'`\\s<>]{1,180})["'`]""",
+                r"""["'`]((?:https?://|/)[^"'`\s<>]{1,180})["'`]""",
                 source,
             )
             auth_routes = []
