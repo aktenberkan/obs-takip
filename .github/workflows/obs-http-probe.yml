@@ -52,7 +52,7 @@ jobs:
         run: python obs_http_probe.py
 
       - name: Chromium kur ve giriş sayfasını yalnızca render et
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_browser_probe }}
+        if: ${{ (github.event_name == 'workflow_dispatch' && inputs.run_browser_probe) || github.event_name == 'push' }}
         run: |
           python -m pip install --disable-pip-version-check playwright
           python -m playwright install --with-deps chromium
