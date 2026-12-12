@@ -157,7 +157,7 @@ def find_login_fields(driver):
             "otomatik belirlenemedi. Form alanlarının HTML yapısı değişmiş olabilir."
         )
 
-    return username_input, password_input, form
+    return username_input, password_input, scope
 
 
 def submit_login_form(driver, login_container) -> None:
