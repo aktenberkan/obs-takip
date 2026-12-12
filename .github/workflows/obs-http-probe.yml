@@ -2,6 +2,12 @@ name: OBS HTTP Connection Probe
 
 on:
   workflow_dispatch:
+    inputs:
+      run_auth_probe:
+        description: "Run one authenticated SABIS login test using GitHub Secrets"
+        required: false
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -34,6 +40,7 @@ jobs:
         run: python obs_http_probe.py
 
       - name: Keycloak form girişini güvenli şekilde test et
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_auth_probe }}
         env:
           OKUL_NO: ${{ secrets.OKUL_NO }}
           OKUL_SIFRE: ${{ secrets.OKUL_SIFRE }}
