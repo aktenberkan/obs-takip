@@ -114,7 +114,7 @@ class SafeStructureParser(HTMLParser):
 
     def handle_data(self, data):
         if self._inline_script is not None:
-            remaining = 20000 - len(self._inline_script["source"])
+            remaining = 250000 - len(self._inline_script["source"])
             if remaining > 0:
                 self._inline_script["source"] += data[:remaining]
 
@@ -122,6 +122,37 @@ class SafeStructureParser(HTMLParser):
         if tag == "script" and self._inline_script is not None:
             source = self._inline_script.pop("source")
             lowered = source.lower()
+            login_action_values = re.findall(
+                r"""(?:loginAction|login_action|action)\\s*["']?\\s*[:=]\\s*["'`]([^"'`]{1,1000})["'`]""",
+                source,
+                flags=re.I,
+            )
+            login_action_paths = []
+            for value in login_action_values:
+                candidate = sanitized_url(urljoin(self.base_url, value))
+                if candidate not in login_action_paths:
+                    login_action_paths.append(candidate)
+                if len(login_action_paths) >= 5:
+                    break
+
+            input_name_literals = sorted(
+                {
+                    value.lower()
+                    for value in re.findall(
+                        r"""(?:name|id)\\s*[:=]\\s*["'`](username|password|user|email|login|rememberMe|credential)["'`]""",
+                        source,
+                        flags=re.I,
+                    )
+                }
+            )
+            dynamic_imports = [
+                sanitized_url(urljoin(self.base_url, value))
+                for value in re.findall(
+                    r"""import\\s*\\(\\s*["'`]([^"'`]{1,200})["'`]""",
+                    source,
+                )[:8]
+            ]
+
             routes = re.findall(
                 r"""["'`]((?:https?://|/)[^"'`\\s<>]{1,160})["'`]""",
                 source,
@@ -152,6 +183,9 @@ class SafeStructureParser(HTMLParser):
                         if marker in lowered
                     ],
                     "login_related_route_candidates": route_candidates,
+                    "login_action_paths": login_action_paths,
+                    "input_name_literals": input_name_literals,
+                    "dynamic_import_paths": dynamic_imports,
                     "source_saved": False,
                 }
             )
