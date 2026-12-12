@@ -21,7 +21,7 @@ permissions:
 jobs:
   check_grades:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 18
 
     steps:
       - name: Depoyu Çek (Checkout)
@@ -56,6 +56,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+
+      - name: Python dosyalarını doğrula
+        run: python -m py_compile grade_tracker.py steel_profile_setup.py steel_grade_tracker.py
 
       - name: Botu Çalıştır
         shell: bash
