@@ -49,7 +49,7 @@ def count_matches(pattern: str, text: str) -> int:
 
 
 class SafeStructureParser(HTMLParser):
-    """Collect only non-secret HTML structure; deliberately ignore input values."""
+    """Collect non-secret HTML structure and summaries of inline scripts."""
 
     def __init__(self, base_url: str):
         super().__init__(convert_charrefs=True)
@@ -59,6 +59,8 @@ class SafeStructureParser(HTMLParser):
         self.scripts = []
         self.modulepreloads = []
         self.iframes = []
+        self.inline_script_summaries = []
+        self._inline_script = None
 
     def handle_starttag(self, tag, attrs):
         values = dict(attrs)
@@ -80,8 +82,16 @@ class SafeStructureParser(HTMLParser):
                 }
             )
 
-        elif tag == "script" and values.get("src") and len(self.scripts) < 15:
-            self.scripts.append(sanitized_url(urljoin(self.base_url, values["src"])))
+        elif tag == "script":
+            if values.get("src") and len(self.scripts) < 15:
+                self.scripts.append(
+                    sanitized_url(urljoin(self.base_url, values["src"]))
+                )
+            elif not values.get("src"):
+                self._inline_script = {
+                    "type": (values.get("type") or "text/javascript")[:80],
+                    "source": "",
+                }
 
         elif (
             tag == "link"
@@ -101,6 +111,51 @@ class SafeStructureParser(HTMLParser):
                     "src": sanitized_url(urljoin(self.base_url, src)) if src else "",
                 }
             )
+
+    def handle_data(self, data):
+        if self._inline_script is not None:
+            remaining = 20000 - len(self._inline_script["source"])
+            if remaining > 0:
+                self._inline_script["source"] += data[:remaining]
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._inline_script is not None:
+            source = self._inline_script.pop("source")
+            lowered = source.lower()
+            routes = re.findall(
+                r"""["'`]((?:https?://|/)[^"'`\\s<>]{1,160})["'`]""",
+                source,
+            )
+            route_candidates = []
+            for value in routes:
+                if any(word in value.lower() for word in ("login", "auth", "token", "session")):
+                    candidate = sanitized_url(urljoin(self.base_url, value))
+                    if candidate not in route_candidates:
+                        route_candidates.append(candidate)
+                if len(route_candidates) >= 8:
+                    break
+
+            self.inline_script_summaries.append(
+                {
+                    "type": self._inline_script["type"],
+                    "length": len(source),
+                    "markers": [
+                        marker
+                        for marker in (
+                            "import(",
+                            "fetch(",
+                            "username",
+                            "password",
+                            "login-actions",
+                            "modulepreload",
+                        )
+                        if marker in lowered
+                    ],
+                    "login_related_route_candidates": route_candidates,
+                    "source_saved": False,
+                }
+            )
+            self._inline_script = None
 
 
 def analyze_identity_scripts(
@@ -310,6 +365,7 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "html_forms": structure.forms,
         "script_sources": structure.scripts,
         "modulepreload_sources": structure.modulepreloads,
+        "inline_script_summaries": structure.inline_script_summaries,
         "identity_script_analysis": analyze_identity_scripts(
             session, structure.scripts + structure.modulepreloads
         ),
