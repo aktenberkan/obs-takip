@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - "obs_http_probe.py"
+      - "obs_http_auth_probe.py"
       - ".github/workflows/obs-http-probe.yml"
 
 permissions:
@@ -32,11 +33,19 @@ jobs:
       - name: OBS HTTP bağlantısını test et
         run: python obs_http_probe.py
 
+      - name: Keycloak form girişini güvenli şekilde test et
+        env:
+          OKUL_NO: ${{ secrets.OKUL_NO }}
+          OKUL_SIFRE: ${{ secrets.OKUL_SIFRE }}
+        run: python obs_http_auth_probe.py
+
       - name: Teşhis raporunu yükle
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: obs-http-probe-report
-          path: obs-http-probe.json
+          path: |
+            obs-http-probe.json
+            obs-http-auth-probe.json
           if-no-files-found: warn
           retention-days: 3
