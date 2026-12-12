@@ -240,6 +240,14 @@ def main() -> int:
                         headers = {
                             "Origin": "https://giris.sabis.sakarya.edu.tr",
                             "Referer": initial.url,
+                            "User-Agent": (
+                                "Mozilla/5.0 (X11; Linux x86_64) "
+                                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                "Chrome/131.0.0.0 Safari/537.36"
+                            ),
+                            "Sec-Fetch-Site": "same-origin",
+                            "Sec-Fetch-Mode": "navigate",
+                            "Sec-Fetch-Dest": "document",
                         }
 
                         login_response = session.post(
@@ -279,6 +287,7 @@ def main() -> int:
                         report["session_cookie_names"] = cookie_names_set
                         report["response_cookie_names"] = sorted(response_cookie_names)
                         report["post_result"] = classify_page(login_response)
+                        report["credential_post_attempted"] = True
         except requests.RequestException as exc:
             report["result"] = "connection_error"
             report["error_type"] = type(exc).__name__
