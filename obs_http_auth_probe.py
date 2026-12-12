@@ -68,6 +68,13 @@ def classify_page(response: requests.Response) -> dict:
         "expired code",
         "session expired",
         "bad credentials",
+        "kullanıcı adı veya şifre hatalı",
+        "kullanıcı adı ya da şifre hatalı",
+        "geçersiz kullanıcı adı",
+        "geçersiz şifre",
+        "giriş başarısız",
+        "zorunlu alan",
+        "required field",
     )
     credential_error_hits = [
         marker for marker in error_markers if marker in lowered
@@ -110,6 +117,19 @@ def classify_page(response: requests.Response) -> dict:
         "course_card_count": cards,
         "cloudflare_indicators": challenge_hits,
         "credential_error_markers": credential_error_hits,
+        "generic_login_error_markers": [
+            marker
+            for marker in (
+                "alert",
+                "error",
+                "invalid",
+                "hata",
+                "geçersiz",
+                "zorunlu",
+                "required",
+            )
+            if marker in lowered
+        ][:10],
         "login_action_still_present": login_action_present,
         "messages_per_field_present": "messagesperfield" in lowered,
         "password_input_count": len(
@@ -201,10 +221,11 @@ def main() -> int:
                             {key for key, _ in parse_qsl(parts.query, keep_blank_values=True)}
                         )
 
+                        # The user's screenshot shows the "Beni Hatırla" checkbox
+                        # unchecked, so submit only the two populated credential fields.
                         payload = {
                             "username": username,
                             "password": password,
-                            "rememberMe": "on",
                         }
                         headers = {
                             "Origin": "https://giris.sabis.sakarya.edu.tr",
