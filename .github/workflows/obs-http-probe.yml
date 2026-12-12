@@ -39,6 +39,9 @@ jobs:
       - name: Python dosyalarını doğrula
         run: python -m py_compile obs_http_probe.py obs_http_auth_probe.py
 
+      - name: OIDC callback form testleri
+        run: python -m unittest discover -s tests -v
+
       - name: OBS HTTP bağlantısını test et
         run: python obs_http_probe.py
 
