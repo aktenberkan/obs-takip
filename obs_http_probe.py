@@ -11,8 +11,9 @@ import json
 import re
 import sys
 from datetime import datetime, timezone
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import requests
 
@@ -47,11 +48,73 @@ def count_matches(pattern: str, text: str) -> int:
     return len(re.findall(pattern, text, flags=re.IGNORECASE | re.DOTALL))
 
 
+class SafeStructureParser(HTMLParser):
+    """Collect only non-secret HTML structure; deliberately ignore input values."""
+
+    def __init__(self, base_url: str):
+        super().__init__(convert_charrefs=True)
+        self.base_url = base_url
+        self.inputs = []
+        self.forms = []
+        self.scripts = []
+        self.iframes = []
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+
+        if tag == "input" and len(self.inputs) < 20:
+            field = {}
+            for key in ("type", "id", "name", "autocomplete", "placeholder", "aria-label"):
+                value = values.get(key)
+                if value:
+                    field[key] = value[:100]
+            self.inputs.append(field)
+
+        elif tag == "form" and len(self.forms) < 10:
+            action = values.get("action", "")
+            self.forms.append(
+                {
+                    "method": (values.get("method") or "get").lower(),
+                    "action": sanitized_url(urljoin(self.base_url, action)) if action else "",
+                }
+            )
+
+        elif tag == "script" and values.get("src") and len(self.scripts) < 15:
+            self.scripts.append(sanitized_url(urljoin(self.base_url, values["src"])))
+
+        elif tag == "iframe" and len(self.iframes) < 10:
+            src = values.get("src", "")
+            self.iframes.append(
+                {
+                    "title": (values.get("title") or "")[:100],
+                    "src": sanitized_url(urljoin(self.base_url, src)) if src else "",
+                }
+            )
+
+
 def inspect_response(response: requests.Response, session: requests.Session) -> dict:
     html = response.text or ""
     lowered = html.lower()
     final_parts = urlsplit(response.url)
     content_type = response.headers.get("Content-Type", "")
+
+    structure = SafeStructureParser(response.url)
+    structure.feed(html)
+    plain_text = re.sub(r"\\s+", " ", re.sub(r"<[^>]+>", " ", html_lib.unescape(html))).lower()
+    page_markers = {
+        marker: marker in lowered or marker in plain_text
+        for marker in (
+            "quick security check",
+            "verify you are human",
+            "kc-form-login",
+            "kc-page-title",
+            "login-actions",
+            "username",
+            "password",
+            "kullanıcı adı",
+            "şifre",
+        )
+    }
 
     challenge_hits = [
         marker for marker in CHALLENGE_MARKERS if marker in lowered
@@ -81,9 +144,15 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         page_type = "cloudflare_challenge"
     elif course_cards > 0 and antiforgery_present:
         page_type = "obs_grade_html"
-    elif password_fields > 0 or (
-        final_parts.hostname or ""
-    ).lower() == "giris.sabis.sakarya.edu.tr":
+    elif password_fields > 0:
+        page_type = "sabis_login_form"
+    elif (
+        (final_parts.hostname or "").lower() == "giris.sabis.sakarya.edu.tr"
+        and structure.scripts
+        and not structure.inputs
+    ):
+        page_type = "identity_provider_js_shell"
+    elif (final_parts.hostname or "").lower() == "giris.sabis.sakarya.edu.tr":
         page_type = "sabis_login_or_identity_provider"
     elif "text/html" in content_type.lower():
         page_type = "other_html"
@@ -125,6 +194,11 @@ def inspect_response(response: requests.Response, session: requests.Session) -> 
         "course_card_count": course_cards,
         "password_field_count": password_fields,
         "username_like_field_count": username_like_fields,
+        "html_input_structure": structure.inputs,
+        "html_forms": structure.forms,
+        "script_sources": structure.scripts,
+        "iframe_structure": structure.iframes,
+        "page_markers": page_markers,
         "antiforgery_token_field_present": antiforgery_present,
         "session_cookie_count": len(session.cookies),
         "response_headers": interesting_headers,
