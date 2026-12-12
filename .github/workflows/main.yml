@@ -5,6 +5,13 @@ on:
     # Offset away from the top of the hour to reduce GitHub scheduler congestion.
     - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "grade_tracker.py"
+      - "requirements.txt"
+      - ".github/workflows/main.yml"
 
 # The public code repository only needs read access.
 # A separate fine-grained PAT is used to write to each user's PRIVATE state repo.
