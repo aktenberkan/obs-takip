@@ -129,12 +129,12 @@ def classify_page(response: requests.Response) -> dict:
     )
 
     oidc_form_match = re.search(
-        r"""<title[^>]*>\\s*OIDC Form_Post Response\\s*</title>""",
+        r"""<title[^>]*>\s*OIDC Form_Post Response\s*</title>""",
         body,
         flags=re.I,
     )
     oidc_callback_match = re.search(
-        r"""<form\\b[^>]*action=["']https://obs\\.sabis\\.sakarya\\.edu\\.tr/signin-oidc["']""",
+        r"""<form\b[^>]*action=["']https://obs\.sabis\.sakarya\.edu\.tr/signin-oidc["']""",
         body,
         flags=re.I,
     )
