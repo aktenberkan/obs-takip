@@ -25,9 +25,12 @@ jobs:
           python -m pip install --disable-pip-version-check --upgrade pip
           python -m pip install --disable-pip-version-check -r requirements.txt
 
+      - name: Python dosyalarını doğrula
+        run: python -m py_compile grade_tracker.py steel_profile_setup.py steel_grade_tracker.py
+
       - name: Steel bulut tarayıcısında elle oturum aç
         env:
-          STEEL_API_KEY: \${{ secrets.STEEL_API_KEY }}
-          TG_TOKEN: \${{ secrets.TG_TOKEN }}
-          TG_CHAT_ID: \${{ secrets.TG_CHAT_ID }}
+          STEEL_API_KEY: ${{ secrets.STEEL_API_KEY }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
         run: python steel_profile_setup.py
