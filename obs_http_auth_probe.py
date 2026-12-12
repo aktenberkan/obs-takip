@@ -58,22 +58,43 @@ def classify_page(response: requests.Response) -> dict:
     cards = len(COURSE_CARD_PATTERN.findall(body))
     challenge_hits = [marker for marker in CHALLENGE_MARKERS if marker in lowered]
 
+    error_markers = (
+        "invaliduser",
+        "invalid username",
+        "invalid username or password",
+        "invalid_credentials",
+        "account is disabled",
+        "account is locked",
+        "expired code",
+        "session expired",
+        "bad credentials",
+    )
+    credential_error_hits = [
+        marker for marker in error_markers if marker in lowered
+    ]
+    title_match = re.search(
+        r"<title[^>]*>(.*?)</title>", body, flags=re.I | re.S
+    )
+    page_title = (
+        html.unescape(title_match.group(1)).strip()[:120]
+        if title_match
+        else ""
+    )
+    login_action_present = bool(
+        LOGIN_ACTION_PATTERN.search(body)
+    )
+
     if challenge_hits:
         page_type = "cloudflare_challenge"
     elif cards > 0 and "__requestverificationtoken" in lowered:
         page_type = "obs_authenticated_html"
+    elif credential_error_hits:
+        page_type = "keycloak_credential_error"
     elif final_host == "giris.sabis.sakarya.edu.tr":
-        error_markers = (
-            "invaliduser",
-            "invalid username",
-            "invalid username or password",
-            "invalid_credentials",
-            "account is disabled",
-        )
         page_type = (
-            "keycloak_login_error"
-            if any(marker in lowered for marker in error_markers)
-            else "keycloak_login_still_required"
+            "keycloak_login_still_required"
+            if login_action_present
+            else "keycloak_identity_page"
         )
     elif final_host == "obs.sabis.sakarya.edu.tr":
         page_type = "obs_response_without_expected_course_cards"
@@ -85,8 +106,16 @@ def classify_page(response: requests.Response) -> dict:
         "status_code": response.status_code,
         "final_url": safe_url(response.url),
         "redirect_chain": redirect_summary(response),
+        "page_title": page_title,
         "course_card_count": cards,
         "cloudflare_indicators": challenge_hits,
+        "credential_error_markers": credential_error_hits,
+        "login_action_still_present": login_action_present,
+        "messages_per_field_present": "messagesperfield" in lowered,
+        "password_input_count": len(
+            re.findall(r"""<input\\b[^>]*type=["']password["']""", body, flags=re.I)
+        ),
+        "form_count": len(re.findall(r"<form\\b", body, flags=re.I)),
         "antiforgery_token_field_present": (
             "__requestverificationtoken" in lowered
         ),
