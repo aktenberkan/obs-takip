@@ -30,7 +30,7 @@ jobs:
       - name: Python Kur
         uses: actions/setup-python@v7
         with:
-          python-version: '3.9'
+          python-version: '3.11'
 
       # Each user creates their own PRIVATE repository for son_durum.txt.
       - name: Özel not deposunu çek
@@ -58,12 +58,25 @@ jobs:
           python -m pip install -r requirements.txt
 
       - name: Botu Çalıştır
+        shell: bash
         env:
           OKUL_NO: ${{ secrets.OKUL_NO }}
           OKUL_SIFRE: ${{ secrets.OKUL_SIFRE }}
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
-        run: python grade_tracker.py
+          STEEL_API_KEY: ${{ secrets.STEEL_API_KEY }}
+          STEEL_PROFILE_ID: ${{ secrets.STEEL_PROFILE_ID }}
+        run: |
+          if [[ -n "${STEEL_API_KEY}" ]]; then
+            if [[ -z "${STEEL_PROFILE_ID}" ]]; then
+              echo "STEEL_API_KEY is configured but STEEL_PROFILE_ID is missing. Run the SABIS Cloud Browser Setup workflow first."
+              exit 1
+            fi
+            python steel_grade_tracker.py
+          else
+            echo "Steel is not configured yet; using the existing Selenium runner."
+            python grade_tracker.py
+          fi
 
       - name: Not geçmişini özel depoya kaydet
         if: success()
