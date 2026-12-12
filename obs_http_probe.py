@@ -123,7 +123,7 @@ class SafeStructureParser(HTMLParser):
             source = self._inline_script.pop("source")
             lowered = source.lower()
             login_action_values = re.findall(
-                r"""(?:loginAction|login_action|action)\\s*["']?\\s*[:=]\\s*["'`]([^"'`]{1,1000})["'`]""",
+                r"""(?:loginAction|login_action|action)\s*["']?\s*[:=]\s*["'`]([^"'`]{1,1000})["'`]""",
                 source,
                 flags=re.I,
             )
@@ -139,7 +139,7 @@ class SafeStructureParser(HTMLParser):
                 {
                     value.lower()
                     for value in re.findall(
-                        r"""(?:name|id)\\s*[:=]\\s*["'`](username|password|user|email|login|rememberMe|credential)["'`]""",
+                        r"""(?:name|id)\s*[:=]\s*["'`](username|password|user|email|login|rememberMe|credential)["'`]""",
                         source,
                         flags=re.I,
                     )
@@ -148,13 +148,13 @@ class SafeStructureParser(HTMLParser):
             dynamic_imports = [
                 sanitized_url(urljoin(self.base_url, value))
                 for value in re.findall(
-                    r"""import\\s*\\(\\s*["'`]([^"'`]{1,200})["'`]""",
+                    r"""import\s*\(\s*["'`]([^"'`]{1,200})["'`]""",
                     source,
                 )[:8]
             ]
 
             routes = re.findall(
-                r"""["'`]((?:https?://|/)[^"'`\\s<>]{1,160})["'`]""",
+                r"""["'`]((?:https?://|/)[^"'`\s<>]{1,160})["'`]""",
                 source,
             )
             route_candidates = []
